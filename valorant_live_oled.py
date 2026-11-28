@@ -11,7 +11,7 @@ requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
 # ---------- GameSense (OLED) ----------
 GAME_NAME = "VALORANT_LIVE"
 EVENT_NAME = "LIVE_STATS"
-DEVICE_TYPE = "screened-128x40"
+DEVICE_TYPE = "screened-128x40"  # Most SteelSeries Apex / Pro keyboards
 ZONE = "one"
 
 CORE_PROPS_PATHS = [
@@ -28,7 +28,7 @@ def find_gamesense():
                     return f"http://{addr}"
             except Exception:
                 pass
-    raise RuntimeError("SteelSeries GG is not running")
+    raise RuntimeError("SteelSeries GG is not running or coreProps.json not found")
 
 def setup_oled(base_url):
     requests.post(f"{base_url}/game_metadata", json={
@@ -63,7 +63,6 @@ def push_oled(base_url, line1, line2):
 
 # ---------- Valorant local client ----------
 LOCKFILE = Path(os.environ["LOCALAPPDATA"]) / "Riot Games" / "Riot Client" / "Config" / "lockfile"
-LOG_PATH = Path(os.environ["LOCALAPPDATA"]) / "VALORANT" / "Saved" / "Logs" / "ShooterGame.log"
 
 def read_lockfile():
     if not LOCKFILE.exists():
@@ -96,51 +95,13 @@ def parse_own_presence(presences, puuid):
                 pass
     return None
 
-# Simple log tailer for approximate K/D
-class LogTracker:
-    def __init__(self):
-        self.kills = 0
-        self.deaths = 0
-        self.assists = 0
-        self.offset = 0
-        self.in_match = False
-
-    def update(self):
-        if not LOG_PATH.exists():
-            return
-        try:
-            with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
-                f.seek(self.offset)
-                new_lines = f.readlines()
-                self.offset = f.tell()
-
-            for line in new_lines:
-                line_lower = line.lower()
-                # Approximate patterns (voice lines / events) — not perfect
-                if "killed" in line_lower and "you" in line_lower:
-                    self.kills += 1
-                if "you were killed" in line_lower or "you died" in line_lower:
-                    self.deaths += 1
-                # Assists are rarely logged clearly
-                if "assist" in line_lower and "you" in line_lower:
-                    self.assists += 1
-        except Exception:
-            pass
-
-    def reset(self):
-        self.kills = 0
-        self.deaths = 0
-        self.assists = 0
-
 def main():
     gs_url = find_gamesense()
     print(f"GameSense found: {gs_url}")
     setup_oled(gs_url)
-    print("OLED ready. Waiting for match...")
+    print("OLED ready. Waiting for Valorant match...")
 
-    tracker = LogTracker()
     last_lines = ("", "")
-
     while True:
         try:
             lock = read_lockfile()
@@ -157,20 +118,15 @@ def main():
             private = parse_own_presence(presences, puuid)
 
             line1, line2 = "Not in match", ""
-            in_game = False
-
             if private:
                 state = private.get("sessionLoopState") or private.get("matchPresenceData", {}).get("sessionLoopState")
                 if state == "INGAME":
-                    in_game = True
                     ally = private.get("partyOwnerMatchScoreAllyTeam", "?")
                     enemy = private.get("partyOwnerMatchScoreEnemyTeam", "?")
-                    tracker.update()
+                    map_name = private.get("queueId") or private.get("provisioningFlow") or "Match"
                     line1 = f"Score {ally}-{enemy}"
-                    line2 = f"K/D/A {tracker.kills}/{tracker.deaths}/{tracker.assists}"
+                    line2 = str(map_name)
                 else:
-                    if tracker.kills or tracker.deaths:
-                        tracker.reset()
                     line1 = "In lobby / menu"
                     line2 = state or ""
 
