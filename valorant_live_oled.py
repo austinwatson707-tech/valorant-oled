@@ -11,7 +11,7 @@ requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
 # ---------- GameSense (OLED) ----------
 GAME_NAME = "VALORANT_LIVE"
 EVENT_NAME = "LIVE_STATS"
-DEVICE_TYPE = "screened-128x40"  # Most SteelSeries Apex / Pro keyboards
+DEVICE_TYPE = "screened-128x40"
 ZONE = "one"
 
 CORE_PROPS_PATHS = [
@@ -28,7 +28,7 @@ def find_gamesense():
                     return f"http://{addr}"
             except Exception:
                 pass
-    raise RuntimeError("SteelSeries GG is not running or coreProps.json not found")
+    raise RuntimeError("SteelSeries GG is not running")
 
 def setup_oled(base_url):
     requests.post(f"{base_url}/game_metadata", json={
@@ -99,9 +99,12 @@ def main():
     gs_url = find_gamesense()
     print(f"GameSense found: {gs_url}")
     setup_oled(gs_url)
-    print("OLED ready. Waiting for Valorant match...")
+    print("OLED ready. Score updates immediately and stays for 35 seconds.")
 
     last_lines = ("", "")
+    last_push_time = 0
+    DISPLAY_TIME = 35  # seconds the score stays on the OLED
+
     while True:
         try:
             lock = read_lockfile()
@@ -114,8 +117,7 @@ def main():
                 time.sleep(2)
                 continue
 
-            presences = get_presences(lock)
-            private = parse_own_presence(presences, puuid)
+            private = parse_own_presence(get_presences(lock), puuid)
 
             line1, line2 = "Not in match", ""
             if private:
@@ -123,21 +125,27 @@ def main():
                 if state == "INGAME":
                     ally = private.get("partyOwnerMatchScoreAllyTeam", "?")
                     enemy = private.get("partyOwnerMatchScoreEnemyTeam", "?")
-                    map_name = private.get("queueId") or private.get("provisioningFlow") or "Match"
                     line1 = f"Score {ally}-{enemy}"
-                    line2 = str(map_name)
+                    line2 = "In Game"
                 else:
                     line1 = "In lobby / menu"
                     line2 = state or ""
 
-            if (line1, line2) != last_lines:
+            now = time.time()
+            score_changed = (line1, line2) != last_lines
+            time_to_refresh = (now - last_push_time) >= DISPLAY_TIME
+
+            # Update immediately if score changed, or refresh every 35 seconds to keep it on screen
+            if score_changed or time_to_refresh:
                 push_oled(gs_url, line1, line2)
                 print(f"OLED: {line1} | {line2}")
                 last_lines = (line1, line2)
+                last_push_time = now
 
         except Exception as e:
             print("Error:", e)
-        time.sleep(2)
+
+        time.sleep(2)  # Check for changes every 2 seconds
 
 if __name__ == "__main__":
     main()
